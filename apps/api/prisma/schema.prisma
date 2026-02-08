@@ -1,0 +1,369 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ============================================================================
+// Authentication & User Management
+// ============================================================================
+
+enum UserRole {
+  ADMIN
+  MANAGER
+  CREW
+}
+
+enum UserStatus {
+  ACTIVE
+  INACTIVE
+  SUSPENDED
+}
+
+model User {
+  id           String      @id @default(uuid())
+  email        String      @unique
+  username     String      @unique
+  password     String
+  firstName    String
+  lastName     String
+  role         UserRole
+  status       UserStatus  @default(ACTIVE)
+  branchId     String?
+  branch       Branch?     @relation(fields: [branchId], references: [id])
+  
+  createdAt    DateTime    @default(now())
+  updatedAt    DateTime    @updatedAt
+  lastLoginAt  DateTime?
+  
+  // Relations
+  createdOrders      Order[]       @relation("OrderCreatedBy")
+  auditLogs          AuditLog[]
+  restockOrders      RestockOrder[] @relation("RestockOrderCreatedBy")
+
+  @@index([email])
+  @@index([branchId])
+  @@map("users")
+}
+
+// ============================================================================
+// Branch Management
+// ============================================================================
+
+model Branch {
+  id          String   @id @default(uuid())
+  name        String
+  code        String   @unique
+  address     String
+  phone       String
+  email       String?
+  isActive    Boolean  @default(true)
+  
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  
+  // Relations
+  users           User[]
+  inventory       Inventory[]
+  menuItems       MenuItem[]
+  orders          Order[]
+  restockOrders   RestockOrder[]
+  
+  @@map("branches")
+}
+
+// ============================================================================
+// Inventory Management
+// ============================================================================
+
+enum InventoryUnit {
+  KG
+  GRAM
+  LITER
+  ML
+  PIECE
+  PACK
+  BOX
+}
+
+model InventoryItem {
+  id              String        @id @default(uuid())
+  name            String
+  description     String?
+  sku             String        @unique
+  unit            InventoryUnit
+  reorderLevel    Float
+  category        String
+  
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+  
+  // Relations
+  inventory       Inventory[]
+  menuItemIngredients MenuItemIngredient[]
+  restockOrderItems   RestockOrderItem[]
+  
+  @@index([sku])
+  @@index([category])
+  @@map("inventory_items")
+}
+
+model Inventory {
+  id              String         @id @default(uuid())
+  branchId        String
+  itemId          String
+  quantity        Float
+  lastRestocked   DateTime?
+  
+  branch          Branch         @relation(fields: [branchId], references: [id])
+  item            InventoryItem  @relation(fields: [itemId], references: [id])
+  
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
+  
+  @@unique([branchId, itemId])
+  @@index([branchId])
+  @@index([itemId])
+  @@map("inventory")
+}
+
+// ============================================================================
+// Menu Management
+// ============================================================================
+
+enum MenuCategory {
+  DRINKS
+  FOOD
+  DESSERTS
+  SNACKS
+}
+
+model MenuItem {
+  id              String      @id @default(uuid())
+  branchId        String
+  name            String
+  description     String?
+  category        MenuCategory
+  price           Float
+  isAvailable     Boolean     @default(true)
+  imageUrl        String?
+  
+  branch          Branch      @relation(fields: [branchId], references: [id])
+  
+  createdAt       DateTime    @default(now())
+  updatedAt       DateTime    @updatedAt
+  
+  // Relations
+  ingredients     MenuItemIngredient[]
+  orderItems      OrderItem[]
+  
+  @@index([branchId])
+  @@index([category])
+  @@map("menu_items")
+}
+
+model MenuItemIngredient {
+  id              String         @id @default(uuid())
+  menuItemId      String
+  itemId          String
+  quantityNeeded  Float
+  
+  menuItem        MenuItem       @relation(fields: [menuItemId], references: [id], onDelete: Cascade)
+  item            InventoryItem  @relation(fields: [itemId], references: [id])
+  
+  @@unique([menuItemId, itemId])
+  @@map("menu_item_ingredients")
+}
+
+// ============================================================================
+// Sales & Orders
+// ============================================================================
+
+enum OrderStatus {
+  PENDING
+  COMPLETED
+  CANCELLED
+}
+
+enum PaymentMethod {
+  CASH
+  CARD
+  GCASH
+  PAYMAYA
+}
+
+enum DiscountType {
+  NONE
+  PWD
+  SENIOR_CITIZEN
+  REGULAR
+}
+
+model Order {
+  id              String         @id @default(uuid())
+  branchId        String
+  orderNumber     String         @unique
+  status          OrderStatus    @default(PENDING)
+  
+  // Customer & Discount Info
+  customerName    String?
+  discountType    DiscountType   @default(NONE)
+  discountPercent Float          @default(0)
+  
+  // Amounts
+  subtotal        Float
+  discountAmount  Float          @default(0)
+  total           Float
+  
+  // Payment
+  paymentMethod   PaymentMethod
+  amountPaid      Float
+  change          Float          @default(0)
+  
+  // Metadata
+  createdById     String
+  branch          Branch         @relation(fields: [branchId], references: [id])
+  createdBy       User           @relation("OrderCreatedBy", fields: [createdById], references: [id])
+  
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
+  completedAt     DateTime?
+  
+  // Relations
+  items           OrderItem[]
+  
+  @@index([branchId])
+  @@index([createdById])
+  @@index([orderNumber])
+  @@index([createdAt])
+  @@map("orders")
+}
+
+model OrderItem {
+  id              String    @id @default(uuid())
+  orderId         String
+  menuItemId      String
+  quantity        Int
+  price           Float
+  subtotal        Float
+  
+  order           Order     @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  menuItem        MenuItem  @relation(fields: [menuItemId], references: [id])
+  
+  @@map("order_items")
+}
+
+// ============================================================================
+// Restock/Purchase Orders
+// ============================================================================
+
+enum RestockStatus {
+  PENDING
+  APPROVED
+  ORDERED
+  RECEIVED
+  CANCELLED
+}
+
+model Supplier {
+  id              String          @id @default(uuid())
+  name            String
+  contactPerson   String
+  email           String
+  phone           String
+  address         String
+  isActive        Boolean         @default(true)
+  
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
+  
+  // Relations
+  restockOrders   RestockOrder[]
+  
+  @@map("suppliers")
+}
+
+model RestockOrder {
+  id              String          @id @default(uuid())
+  branchId        String
+  supplierId      String
+  orderNumber     String          @unique
+  status          RestockStatus   @default(PENDING)
+  
+  totalAmount     Float
+  notes           String?
+  
+  createdById     String
+  approvedById    String?
+  approvedAt      DateTime?
+  
+  orderedAt       DateTime?
+  receivedAt      DateTime?
+  
+  branch          Branch          @relation(fields: [branchId], references: [id])
+  supplier        Supplier        @relation(fields: [supplierId], references: [id])
+  createdBy       User            @relation("RestockOrderCreatedBy", fields: [createdById], references: [id])
+  
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
+  
+  // Relations
+  items           RestockOrderItem[]
+  
+  @@index([branchId])
+  @@index([supplierId])
+  @@index([orderNumber])
+  @@map("restock_orders")
+}
+
+model RestockOrderItem {
+  id              String          @id @default(uuid())
+  restockOrderId  String
+  itemId          String
+  quantity        Float
+  unitPrice       Float
+  subtotal        Float
+  
+  restockOrder    RestockOrder    @relation(fields: [restockOrderId], references: [id], onDelete: Cascade)
+  item            InventoryItem   @relation(fields: [itemId], references: [id])
+  
+  @@map("restock_order_items")
+}
+
+// ============================================================================
+// Audit & Reporting
+// ============================================================================
+
+enum AuditAction {
+  CREATE
+  UPDATE
+  DELETE
+  LOGIN
+  LOGOUT
+}
+
+model AuditLog {
+  id          String      @id @default(uuid())
+  userId      String
+  action      AuditAction
+  entity      String
+  entityId    String?
+  changes     Json?
+  ipAddress   String?
+  userAgent   String?
+  
+  user        User        @relation(fields: [userId], references: [id])
+  
+  createdAt   DateTime    @default(now())
+  
+  @@index([userId])
+  @@index([entity])
+  @@index([createdAt])
+  @@map("audit_logs")
+}
